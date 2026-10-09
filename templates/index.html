@@ -50,10 +50,10 @@
                 <button class="btn btn-nav-action" type="button" data-bs-toggle="modal" data-bs-target="#importModal"
                     data-i18n-title="nav.importTitle" title="Uvezi iz JSON-a"><span data-i18n="nav.import">Uvezi</span></button>
                 <a href="/export" class="btn btn-nav-action" data-i18n-title="nav.exportTitle" title="Izvezi kao JSON"><span data-i18n="nav.export">Izvezi</span></a>
-                <button class="btn btn-nav-action" type="button" data-bs-toggle="modal" data-bs-target="#settingsModal"
-                    data-i18n-title="nav.settings" title="Postavke">
-                    <span data-i18n="nav.settings">Postavke</span>
-                </button>
+                <div class="library-startup form-check form-switch" data-i18n-title="settings.startWithWindowsHelp" title="Aplikacija će se automatski pokrenuti minimizirana pri prijavi na Windows.">
+                    <input class="form-check-input" type="checkbox" role="switch" id="startWithWindowsCheck" {% if start_with_windows %}checked{% endif %}>
+                    <label class="form-check-label" for="startWithWindowsCheck" data-i18n="settings.startWithWindows">Pokreni sa Windows-om</label>
+                </div>
                 <button class="lang-toggle" id="langToggle" data-i18n-title="nav.toggleLang" title="Promijeni jezik (BS / EN)" aria-label="Toggle language">
                     <span id="langLabel" class="lang-code">BS</span>
                 </button>
@@ -96,7 +96,7 @@
         <section class="library-content" aria-label="Prompt library">
         <div class="library-search-row">
             <div class="library-search-field"><i class="fas fa-search" aria-hidden="true"></i><input type="search" id="searchInput" data-i18n-placeholder="search.placeholder" placeholder="Pretraži promptove..."><button type="button" id="searchClear" aria-label="Clear search"><i class="fas fa-xmark" aria-hidden="true"></i></button></div>
-            <span class="library-shortcut shortcut-display">Ctrl + Alt + P</span>
+            <button type="button" id="shortcutInput" class="library-shortcut shortcut-display shortcut-recorder" data-shortcut="{{ shortcut }}" aria-label="Change Quick Search shortcut" title="Click and press a new shortcut">Ctrl + Alt + P</button>
         </div>
         <div class="library-viewbar">
             <div class="library-view-switch" role="group" aria-label="Prompt view">
@@ -110,9 +110,9 @@
             {% for prompt in prompts %}
             <article class="library-card prompt-item" data-id="{{ prompt.id }}" data-keyword="{{ prompt.keyword }}" data-content="{{ prompt.content }}" data-tags="{{ prompt.tags|join(',') }}">
                 <div class="library-card-top"><span class="library-index">{{ '%02d'|format(loop.index) }}</span>{{ prompt_actions(prompt) }}</div>
-                <h2>{{ prompt.keyword|replace(':', '')|replace('demo-', '')|replace('-', ' ')|title }}</h2>
+                <h2 class="library-trigger">{{ prompt.keyword }}</h2>
                 <p class="library-preview">{{ prompt.content }}</p>
-                <div class="library-meta"><span class="library-tags">{% for tag in prompt.tags %}<span class="library-tag">{{ tag }}</span>{% endfor %}</span><span class="library-keyword">{{ prompt.keyword }}</span></div>
+                {% if prompt.tags %}<div class="library-meta"><span class="library-tags">{% for tag in prompt.tags %}<span class="library-tag">{{ tag }}</span>{% endfor %}</span></div>{% endif %}
             </article>
             {% endfor %}
         </div>
@@ -237,53 +237,6 @@
                         <button type="submit" class="btn btn-accent" data-i18n="editModal.submit">Sačuvaj izmjene</button>
                     </div>
                 </form>
-            </div>
-        </div>
-    </div>
-
-    <!-- Settings Modal -->
-    <div class="modal fade" id="settingsModal" tabindex="-1">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content border-0 shadow-lg">
-                <div class="modal-header border-0 pb-0">
-                    <h5 class="modal-title fw-bold" data-i18n="settings.title">Postavke</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
-                <div class="modal-body py-4">
-                    <!-- Language Setting -->
-                    <div class="mb-4">
-                        <label class="form-label fw-bold mb-2" data-i18n="settings.language">Jezik / Language</label>
-                        <div class="d-flex gap-2">
-                            <button type="button" class="lang-choice-btn flex-fill d-flex align-items-center justify-content-center gap-2" data-lang="bs">
-                                <i class="fas fa-globe"></i> Bosanski (BS)
-                            </button>
-                            <button type="button" class="lang-choice-btn flex-fill d-flex align-items-center justify-content-center gap-2" data-lang="en">
-                                <i class="fas fa-globe"></i> English (EN)
-                            </button>
-                        </div>
-                        <div class="form-text mt-1" data-i18n="settings.languageHelp">Odaberite jezik interfejsa.</div>
-                    </div>
-
-                    <div class="form-check form-switch mb-4">
-                        <input class="form-check-input" type="checkbox" id="startWithWindowsCheck" {% if
-                            start_with_windows %}checked{% endif %}>
-                        <label class="form-check-label" for="startWithWindowsCheck" data-i18n="settings.startWithWindows">Pokreni sa Windows-om</label>
-                        <div class="form-text" data-i18n="settings.startWithWindowsHelp">Aplikacija će se automatski pokrenuti minimizirana pri prijavi na
-                            Windows.</div>
-                    </div>
-                    
-                    <div class="border-top pt-3 mt-3">
-                        <h6 class="fw-bold mb-2" data-i18n="settings.shortcutsTitle">Globalne prečice</h6>
-                        <div class="d-flex justify-content-between align-items-center mb-1">
-                            <span class="small text-muted" data-i18n="settings.quickSearch">Quick Search:</span>
-                            <button type="button" id="shortcutInput" class="shortcut-recorder" data-shortcut="{{ shortcut }}" aria-label="Change Quick Search shortcut">Ctrl + Alt + P</button>
-                        </div>
-                        <div class="form-text mt-1" data-i18n="settings.shortcutsHelp">Ova prečica radi iz bilo koje aplikacije dok je PromptPlus pokrenut. Kliknite na prečicu i pritisnite novu kombinaciju.</div>
-                    </div>
-                </div>
-                <div class="modal-footer border-0 pt-0">
-                    <button type="button" class="btn btn-nav-action w-100" data-bs-dismiss="modal" data-i18n="settings.close">Zatvori</button>
-                </div>
             </div>
         </div>
     </div>

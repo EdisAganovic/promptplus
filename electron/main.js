@@ -1,7 +1,18 @@
-const { app, BrowserWindow, Tray, Menu, Notification, globalShortcut, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, globalShortcut, ipcMain, shell, dialog, clipboard } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
+const { createUsageStore } = require('./prompt-usage');
+let usageStore;
+function promptUsage() {
+  if (!usageStore) usageStore = createUsageStore(path.join(app.getPath('userData'), 'prompt-usage.json'));
+  return usageStore;
+}
+function recordPromptUse(id) {
+  if (typeof id !== 'string' || !id) return;
+  try { promptUsage().recordUse(id); }
+  catch (error) { console.warn(`Could not save recent prompts: ${error.message}`); }
+}
 
 const DEFAULT_SHORTCUT = 'CommandOrControl+Alt+P';
 let shortcut = DEFAULT_SHORTCUT;
@@ -12,6 +23,9 @@ let searchWindow;
 let tray;
 let quitting = false;
 let hasShownMinimizeNotice = false;
+let nextRequestId = 0;
+const pendingCommands = new Map();
+let openingSearch = false;
 const minimizeNoticePath = () => path.join(app.getPath('userData'), 'minimize-notice.json');
 const trayIconPath = () => app.isPackaged
   ? path.join(process.resourcesPath, 'tray.ico')
@@ -19,7 +33,28 @@ const trayIconPath = () => app.isPackaged
 
 // Contract: Python prints {event:"ready",port,token}; Electron fetches
 // /api/prompts with X-PromptPlus-Token; the picker receives keyword/content;
-// selection sends only keyword over backend stdin as a paste command.
+// Open: capture destination → show picker. Select: hide → restore destination
+// → paste → paste_result acknowledgement → renderer success/error.
+function backendCommand(type, payload = {}) {
+  return new Promise(resolve => {
+    if (!backend?.stdin.writable) {
+      resolve({ success: false, error: 'The paste service is unavailable.' });
+      return;
+    }
+    const requestId = ++nextRequestId;
+    const timer = setTimeout(() => {
+      pendingCommands.delete(requestId);
+      resolve({ success: false, error: 'The paste service did not respond. Please try again.' });
+    }, 5000);
+    pendingCommands.set(requestId, { resolve, timer });
+    backend.stdin.write(JSON.stringify({ ...payload, type, requestId }) + '\n', error => {
+      if (!error) return;
+      clearTimeout(timer);
+      pendingCommands.delete(requestId);
+      resolve({ success: false, error: 'Could not contact the paste service.' });
+    });
+  });
+}
 function startBackend() {
   const executable = app.isPackaged
     ? path.join(process.resourcesPath, 'backend', 'PromptPlusBackend.exe')
@@ -60,6 +95,15 @@ function startBackend() {
             backendReady = message;
             clearTimeout(timer);
             resolve(message);
+          } else if (message.event === 'prompt_used' && typeof message.id === 'string') {
+            recordPromptUse(message.id);
+          } else if (message.event === 'paste_target_captured' || message.event === 'paste_result') {
+            const pendingCommand = pendingCommands.get(message.requestId);
+            if (pendingCommand) {
+              clearTimeout(pendingCommand.timer);
+              pendingCommands.delete(message.requestId);
+              pendingCommand.resolve(message);
+            }
           } else if (message.event === 'show_picker' && typeof message.keyword === 'string' && Array.isArray(message.prompts)) {
             showPicker(message.keyword, message.prompts);
           }
@@ -136,8 +180,16 @@ function createSearchWindow() {
   searchWindow.on('blur', () => searchWindow.hide());
 }
 
-function showSearch() {
-  if (!searchWindow) return;
+async function showSearch() {
+  if (!searchWindow || openingSearch) return;
+  if (searchWindow.isVisible()) { searchWindow.focus(); return; }
+  openingSearch = true;
+  const captured = await backendCommand('capture_paste_target');
+  openingSearch = false;
+  if (!captured.success) {
+    dialog.showErrorBox('PromptPlus', captured.error || 'Could not remember the destination window.');
+    return;
+  }
   searchWindow.center();
   searchWindow.show();
   searchWindow.focus();
@@ -172,19 +224,35 @@ ipcMain.handle('list-prompts', async event => {
   if (!response.ok) throw new Error(`Prompt list failed: ${response.status}`);
   return response.json();
 });
-ipcMain.handle('paste-prompt', (event, item) => {
-  if (event.sender !== searchWindow?.webContents) return false;
+ipcMain.handle('paste-prompt', async (event, item) => {
+  if (event.sender !== searchWindow?.webContents) return { success: false, error: 'Invalid picker.' };
   searchWindow.hide();
   const payload = typeof item === 'object' && item !== null
     ? item
     : (typeof item === 'string' ? { content: item } : {});
-  // Give the previous application time to regain focus before pasting.
-  setTimeout(() => {
-    if (backend?.stdin.writable) {
-      backend.stdin.write(JSON.stringify({ type: 'paste_content', ...payload }) + '\n');
-    }
-  }, 250);
-  return true;
+  const result = await backendCommand('paste_content', payload);
+  if (result.success) recordPromptUse(payload.id);
+  if (!result.success) { searchWindow.show(); searchWindow.focus(); }
+  return result;
+});
+ipcMain.handle('prompt-usage', event => {
+  if (event.sender !== searchWindow?.webContents) return { favorites: [], recent: [] };
+  return promptUsage().snapshot();
+});
+ipcMain.handle('toggle-favorite', (event, id) => {
+  if (event.sender !== searchWindow?.webContents) return { success: false, error: 'Invalid picker.' };
+  try { return { success: true, usage: promptUsage().toggleFavorite(id) }; }
+  catch (error) { return { success: false, error: error.message }; }
+});
+ipcMain.handle('copy-prompt', (event, item) => {
+  if (event.sender !== searchWindow?.webContents || typeof item?.content !== 'string') {
+    return { success: false, error: 'Invalid prompt.' };
+  }
+  try {
+    clipboard.writeText(item.content);
+    recordPromptUse(item.id);
+    return { success: true, usage: promptUsage().snapshot() };
+  } catch (error) { return { success: false, error: `Could not copy: ${error.message}` }; }
 });
 ipcMain.on('close-search', event => {
   if (event.sender === searchWindow?.webContents) searchWindow.hide();

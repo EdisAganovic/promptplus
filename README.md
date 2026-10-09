@@ -6,7 +6,10 @@ PromptPlus replaces typed keywords with saved prompts in other applications. Ele
 
 - Create, edit, tag, import, and export prompts in the desktop dashboard.
 - Type a keyword such as `:translate` followed by Space to replace it.
+- Windows replacement uses **method v2**, which batches trigger deletion and paste in one native input call, without delays between characters. Focus checks, shortcut release checks, and clipboard restoration are retained.
 - Press `Ctrl+Alt+P` on Windows/Linux (or `Command+Alt+P` on macOS) for Quick Search. Choose a prompt to paste it into the previously focused application.
+- Quick Search provides Copy and Favorite buttons. Copy leaves the picker open and places the complete prompt on the clipboard for manual pasting.
+- With an empty search, favorites appear first, followed by recent prompts. Successful insertions and copies update recent use; favorites and the last 20 recent prompt IDs are saved in Electron's user data directory across restarts.
 - Close the dashboard to keep PromptPlus in the system tray. The tray menu can reopen it or quit.
 - Prompt changes are saved atomically in `prompts.json`.
 - Optional `demo.json` provides 150 sample prompts in 15 categories for testing.
@@ -35,7 +38,7 @@ uv pip install --python .venv\Scripts\python.exe pyinstaller
 .venv\Scripts\python.exe build.py
 ```
 
-The result is one installer file: `dist-electron/PromptPlus-Setup-0.6.0.exe`. Run it to install the Electron application and its bundled Python backend. The build script removes temporary Electron output after a successful build. The older `dist/PromptPlus` folder, if present, is a Qt build and is not the Electron application.
+The result is one installer file: `dist-electron/PromptPlus-Setup-0.7.0.exe`. Run it to install the Electron application and its bundled Python backend. The build script removes temporary Electron output after a successful build. The older `dist/PromptPlus` folder, if present, is a Qt build and is not the Electron application.
 
 In a packaged build, prompts and settings are stored in `%LOCALAPPDATA%\PromptPlus`. Development uses the project directory. The app requires permission to monitor keyboard input and simulate paste events.
 

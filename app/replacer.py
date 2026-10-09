@@ -10,6 +10,7 @@ import pyautogui
 import pyperclip
 
 from .utils import get_prompts_file
+from .replacement_v2 import send_keys
 
 if sys.platform == "darwin":
     # pynput's macOS backend still expects this symbol on some PyObjC versions.
@@ -36,9 +37,10 @@ else:
 
 
 class RealtimeTextReplacer:
-    def __init__(self, on_multiple_matches=None):
+    def __init__(self, on_multiple_matches=None, on_prompt_used=None):
         self.lock = threading.RLock()
         self.on_multiple_matches = on_multiple_matches
+        self.on_prompt_used = on_prompt_used
         self.prompts = self._load_prompts()
         self.last_file_mod_time = self._get_file_mod_time()
         self.current_buffer = ""
@@ -49,6 +51,7 @@ class RealtimeTextReplacer:
         self._keyword_map_cache = {}
         self._keyword_lengths_cache = set()
         self._cache_valid = False
+        self._shortcut_modifiers = set()
 
     def _load_prompts(self):
         try:
@@ -124,12 +127,29 @@ class RealtimeTextReplacer:
         return None
 
     def on_key_event(self, event):
-        if self.is_replacing or event.event_type != "down":
-            return
         name = getattr(event, "name", None)
         if not isinstance(name, str):
             return
         with self.lock:
+            # A shortcut can edit text without emitting ordinary text events.
+            # Track releases too, so typing resumes when the modifier is lifted.
+            if name in {"ctrl", "left ctrl", "right ctrl", "alt", "left alt", "right alt",
+                        "windows", "left windows", "right windows", "command"}:
+                if event.event_type == "down":
+                    self._shortcut_modifiers.add(name)
+                    self.current_buffer = ""
+                elif event.event_type == "up":
+                    self._shortcut_modifiers.discard(name)
+                return
+            if self.is_replacing or event.event_type != "down":
+                return
+            if self._shortcut_modifiers:
+                self.current_buffer = ""
+                return
+            if name in {"left", "right", "up", "down", "home", "end", "page up", "page down",
+                        "delete", "enter", "tab", "esc", "escape", "insert"}:
+                self.current_buffer = ""
+                return
             if len(name) == 1:
                 self.current_buffer += name
             elif name == "space":
@@ -138,7 +158,7 @@ class RealtimeTextReplacer:
                 self.current_buffer = self.current_buffer[:-1]
             else:
                 return
-            if name in ("space", "backspace"):
+            if name == "space":
                 keyword = self._check_for_replacement_unlocked()
                 if keyword:
                     keyword_map, _ = self._get_lookup_caches()
@@ -164,8 +184,16 @@ class RealtimeTextReplacer:
     def _replace_keyword_single(self, keyword, content):
         time.sleep(0.05)
         try:
-            pyautogui.press("backspace", presses=len(keyword) + 1, interval=0.015)
-            self._paste_text(content)
+            if sys.platform == "win32":
+                self._paste_text(content, delete_count=len(keyword) + 1)
+            else:
+                pyautogui.press("backspace", presses=len(keyword) + 1, interval=0.015)
+                self._paste_text(content)
+            callback = getattr(self, 'on_prompt_used', None)
+            if callback:
+                prompt = next((p for p in self.prompts if p.get('keyword') == keyword and p.get('content') == content), None)
+                if prompt and prompt.get('id'):
+                    callback(prompt['id'])
         except Exception as exc:
             print(f"Text replacement failed: {exc}", file=sys.stderr, flush=True)
         finally:
@@ -174,7 +202,10 @@ class RealtimeTextReplacer:
     def _trigger_multiple_matches(self, keyword, matches):
         time.sleep(0.05)
         try:
-            pyautogui.press("backspace", presses=len(keyword) + 1, interval=0.015)
+            if sys.platform == "win32":
+                send_keys(delete_count=len(keyword) + 1)
+            else:
+                pyautogui.press("backspace", presses=len(keyword) + 1, interval=0.015)
             if self.on_multiple_matches:
                 self.on_multiple_matches(keyword, matches)
             else:
@@ -189,19 +220,29 @@ class RealtimeTextReplacer:
             self.is_replacing = False
 
     @staticmethod
-    def _paste_text(content):
+    def _paste_text(content, delete_count=0):
+        if sys.platform == "win32":
+            deadline = time.monotonic() + 2
+            while any(keyboard.is_pressed(key) for key in ("ctrl", "alt", "shift", "windows", "enter")):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Release the shortcut keys and try inserting again.")
+                time.sleep(0.02)
         try:
             previous = pyperclip.paste()
         except Exception:
             previous = None
         try:
             pyperclip.copy(content)
-            pyautogui.hotkey(PASTE_KEY, "v")
+            if sys.platform == "win32":
+                send_keys(delete_count=delete_count, paste=True)
+            else:
+                pyautogui.hotkey(PASTE_KEY, "v")
             time.sleep(0.2)
         finally:
             if previous is not None:
                 try:
-                    pyperclip.copy(previous)
+                    if pyperclip.paste() == content:
+                        pyperclip.copy(previous)
                 except Exception:
                     pass
 
@@ -242,20 +283,38 @@ class RealtimeTextReplacer:
             return self.paste_prompt(keyword)
         return False
 
+    def _pynput_key_name(self, key):
+        special = {
+            "ctrl": "ctrl", "ctrl_l": "left ctrl", "ctrl_r": "right ctrl",
+            "alt": "alt", "alt_l": "left alt", "alt_r": "right alt", "alt_gr": "right alt",
+            "cmd": "command", "cmd_l": "left windows", "cmd_r": "right windows",
+            "page_up": "page up", "page_down": "page down",
+        }
+        key_name = getattr(key, "name", None)
+        if key_name:
+            return special.get(key_name, key_name)
+        return getattr(key, "char", None)
+
     def _pynput_on_press(self, key):
         if key == pynput_keyboard.Key.space:
             name = "space"
         elif key == pynput_keyboard.Key.backspace:
             name = "backspace"
         else:
-            name = getattr(key, "char", None)
+            name = self._pynput_key_name(key)
         if name is not None:
             self.on_key_event(type("KeyEvent", (), {"name": name, "event_type": "down"})())
+
+    def _pynput_on_release(self, key):
+        name = self._pynput_key_name(key)
+        if name is not None:
+            self.on_key_event(type("KeyEvent", (), {"name": name, "event_type": "up"})())
 
     def start_monitoring(self):
         try:
             if sys.platform == "darwin":
-                self._pynput_listener = pynput_keyboard.Listener(on_press=self._pynput_on_press)
+                self._pynput_listener = pynput_keyboard.Listener(
+                    on_press=self._pynput_on_press, on_release=self._pynput_on_release)
                 self._pynput_listener.start()
             else:
                 with self.lock:

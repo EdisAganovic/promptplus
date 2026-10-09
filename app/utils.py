@@ -17,7 +17,7 @@ import time
 import tempfile
 
 # App Version - Change this in one place
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 # Threading lock for file operations within the same process
 file_lock = threading.Lock()

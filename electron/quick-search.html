@@ -18,12 +18,14 @@
     <input id="query" type="search" placeholder="Search prompts…" autocomplete="off" autofocus>
   </div>
   <div id="results" role="listbox"></div>
+  <div id="paste-status" role="status" aria-live="polite" hidden></div>
   <footer class="shortcuts-hint">
     <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
     <span><kbd>↵ Enter</kbd> Paste</span>
     <span><kbd>1</kbd>-<kbd>9</kbd> Quick Pick</span>
     <span><kbd>Esc</kbd> Close</span>
   </footer>
+  <script src="prompt-search.js"></script>
   <script src="quick-search.js"></script>
 </body>
 </html>

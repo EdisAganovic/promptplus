@@ -2,6 +2,16 @@
 
 All notable changes to PromptPlus will be documented in this file.
 
+## [0.7.0] - 2026-10-09
+
+- Added Windows replacement **method v2**, batching trigger deletion and paste without per-character delays.
+- Added Quick Search Copy controls, persistent favorites, and recent prompt ordering.
+- Preserved newly copied clipboard content when restoring the clipboard after insertion.
+- Restored the destination window explicitly before inserting and reported paste failures in the picker.
+- Added conservative typo suggestions and reset keyword tracking after navigation and shortcut edits.
+- Replaced gallery card titles with exact shortcut labels and removed duplicate footer shortcuts.
+- Moved Start with Windows into the top toolbar and removed the Settings modal; shortcut editing remains beside search.
+
 ## [0.6.0] - 2026-09-23
 
 ### Changed
