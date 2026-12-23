@@ -12,25 +12,54 @@ from app.replacer import RealtimeTextReplacer
 from app.desktop_focus import PasteTarget
 
 
+def configure_utf8_stdio():
+    """Ensure stdio streams use UTF-8 instead of the Windows ANSI code page."""
+    for stream, errors in ((sys.stdin, "strict"), (sys.stdout, "strict"), (sys.stderr, "replace")):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors=errors)
+            except (OSError, ValueError):
+                pass
+
+
+def _emit_event(payload):
+    print(json.dumps(payload, ensure_ascii=False), flush=True)
+
+
+def _iter_desktop_lines():
+    buffer = getattr(sys.stdin, "buffer", None)
+    if buffer is not None:
+        for raw_line in buffer:
+            try:
+                yield raw_line.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                print(f"Invalid UTF-8 desktop command: {exc}", file=sys.stderr, flush=True)
+    else:
+        for line in sys.stdin:
+            yield line
+
+
 class DesktopServer(uvicorn.Server):
     async def startup(self, sockets=None):
         await super().startup(sockets=sockets)
         if self.started:
             port = self.servers[0].sockets[0].getsockname()[1]
-            print(json.dumps({"event": "ready", "port": port,
-                              "token": app.state.desktop_token}), flush=True)
+            _emit_event({"event": "ready", "port": port,
+                         "token": app.state.desktop_token})
 
 
 def read_desktop_commands(server, replacer, paste_target=None):
+    configure_utf8_stdio()
     paste_target = paste_target or PasteTarget()
-    for line in sys.stdin:
+    for line in _iter_desktop_lines():
         try:
             command = json.loads(line)
             cmd_type = command.get("type")
             if cmd_type == "capture_paste_target":
                 success = paste_target.capture()
-                print(json.dumps({"event": "paste_target_captured", "requestId": command.get("requestId"),
-                                  "success": success}), flush=True)
+                _emit_event({"event": "paste_target_captured", "requestId": command.get("requestId"),
+                             "success": success})
             elif cmd_type in ("paste", "paste_content", "paste_id"):
                 content = command.get("content")
                 prompt_id = command.get("id")
@@ -46,8 +75,8 @@ def read_desktop_commands(server, replacer, paste_target=None):
                             error = "The selected prompt is unavailable."
                 except Exception as exc:
                     error = f"Could not insert the prompt: {exc}"
-                print(json.dumps({"event": "paste_result", "requestId": command.get("requestId"),
-                                  "success": success, "error": error}), flush=True)
+                _emit_event({"event": "paste_result", "requestId": command.get("requestId"),
+                             "success": success, "error": error})
             elif cmd_type == "shutdown":
                 break
         except (ValueError, TypeError) as exc:
@@ -57,15 +86,16 @@ def read_desktop_commands(server, replacer, paste_target=None):
 
 
 def main():
+    configure_utf8_stdio()
     app.state.desktop_token = secrets.token_urlsafe(32)
     paste_target = PasteTarget()
 
     def show_picker(keyword, prompts):
         paste_target.capture()
-        print(json.dumps({"event": "show_picker", "keyword": keyword, "prompts": prompts}), flush=True)
+        _emit_event({"event": "show_picker", "keyword": keyword, "prompts": prompts})
 
     def prompt_used(prompt_id):
-        print(json.dumps({"event": "prompt_used", "id": prompt_id}), flush=True)
+        _emit_event({"event": "prompt_used", "id": prompt_id})
 
     replacer = RealtimeTextReplacer(on_multiple_matches=show_picker, on_prompt_used=prompt_used)
     monitor = threading.Thread(target=replacer.start_monitoring, daemon=True)

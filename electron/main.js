@@ -2,6 +2,7 @@ const { app, BrowserWindow, Tray, Menu, Notification, globalShortcut, ipcMain, s
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
+const { StringDecoder } = require('node:string_decoder');
 const { createUsageStore } = require('./prompt-usage');
 let usageStore;
 function promptUsage() {
@@ -67,13 +68,21 @@ function startBackend() {
     cwd: app.isPackaged ? path.dirname(executable) : app.getAppPath(),
     env: {
       ...process.env,
+      PYTHONUTF8: '1',
+      PYTHONIOENCODING: 'utf-8',
       PROMPTPLUS_DESKTOP_EXE: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath,
       ...(app.isPackaged ? {} : { PROMPTPLUS_DESKTOP_PROJECT: app.getAppPath() }),
     },
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
-  backend.stderr.on('data', chunk => console.error(`[backend] ${chunk.toString().trim()}`));
+  backend.stdin.setDefaultEncoding?.('utf8');
+  const stderrDecoder = new StringDecoder('utf8');
+  const stdoutDecoder = new StringDecoder('utf8');
+  backend.stderr.on('data', chunk => {
+    const text = (typeof chunk === 'string' ? chunk : stderrDecoder.write(chunk)).trim();
+    if (text) console.error(`[backend] ${text}`);
+  });
   let pending = '';
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Python backend did not start in 30 seconds')), 30000);
@@ -84,7 +93,7 @@ function startBackend() {
       else if (!quitting) dialog.showErrorBox('PromptPlus', 'The Python backend stopped unexpectedly.');
     });
     backend.stdout.on('data', chunk => {
-      pending += chunk.toString();
+      pending += typeof chunk === 'string' ? chunk : stdoutDecoder.write(chunk);
       let newline;
       while ((newline = pending.indexOf('\n')) !== -1) {
         const line = pending.slice(0, newline).trim();
@@ -138,7 +147,7 @@ function createMainWindow(port) {
     if (hasShownMinimizeNotice) return;
     hasShownMinimizeNotice = true;
     try {
-      fs.writeFileSync(minimizeNoticePath(), JSON.stringify({ shown: true }));
+      fs.writeFileSync(minimizeNoticePath(), JSON.stringify({ shown: true }), 'utf8');
     } catch (error) {
       console.warn(`Could not persist minimize notice state: ${error.message}`);
     }
@@ -288,7 +297,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', () => {
     quitting = true;
     globalShortcut.unregisterAll();
-    if (backend?.stdin.writable) backend.stdin.write('{"type":"shutdown"}\n');
+    if (backend?.stdin.writable) backend.stdin.write('{"type":"shutdown"}\n', 'utf8');
     setTimeout(() => { if (backend && !backend.killed) backend.kill(); }, 2000).unref();
   });
 }

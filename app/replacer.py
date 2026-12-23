@@ -55,7 +55,7 @@ class RealtimeTextReplacer:
 
     def _load_prompts(self):
         try:
-            with open(get_prompts_file(), encoding="utf-8") as handle:
+            with open(get_prompts_file(), encoding="utf-8-sig") as handle:
                 data = json.load(handle)
             prompts = []
             if isinstance(data, list):

@@ -70,7 +70,7 @@ def load_prompts():
         prompt_file = get_prompts_file()
         if os.path.exists(prompt_file):
             try:
-                with open(prompt_file, 'r', encoding='utf-8') as f:
+                with open(prompt_file, 'r', encoding='utf-8-sig') as f:
                     data = json.load(f)
                     prompts = []
                     if isinstance(data, list):
@@ -179,7 +179,7 @@ def load_settings():
     if os.path.exists(SETTINGS_FILE):
         try:
             with file_lock:
-                with open(SETTINGS_FILE, 'r', encoding='utf-8') as f:
+                with open(SETTINGS_FILE, 'r', encoding='utf-8-sig') as f:
                     return json.load(f)
         except Exception as e:
             print(f"Error loading settings: {e}")

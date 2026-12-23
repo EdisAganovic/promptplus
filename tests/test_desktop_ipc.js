@@ -12,8 +12,11 @@ child.stderr = new EventEmitter();
 let visible = false;
 let failPaste = false;
 const commands = [];
+let spawnOptions;
+const pickerEvents = [];
 child.stdin = {
   writable: true,
+  setDefaultEncoding() {},
   write(line, callback) {
     const command = JSON.parse(line);
     commands.push(command);
@@ -29,7 +32,8 @@ child.stdin = {
   }
 };
 const search = {
-  webContents: { send() {} }, center() {}, focus() {},
+  webContents: { send(channel, payload) { if (channel === 'show-picker') pickerEvents.push(payload); } },
+  center() {}, focus() {},
   show() { visible = true; }, hide() { visible = false; }, isVisible() { return visible; }
 };
 const electron = {
@@ -41,7 +45,7 @@ const electron = {
 const context = vm.createContext({
   require(name) {
     if (name === 'electron') return electron;
-    if (name === 'node:child_process') return { spawn: () => child };
+    if (name === 'node:child_process') return { spawn: (_cmd, _args, options) => { spawnOptions = options; return child; } };
     if (name.startsWith('./')) return require(path.resolve(__dirname, '../electron', name));
     return require(name);
   },
@@ -53,7 +57,20 @@ vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../electron/main.js'), 
   const ready = vm.runInContext('startBackend()', context);
   child.stdout.emit('data', Buffer.from('{"event":"ready","port":12345,"token":"test"}\n'));
   await ready;
+  assert.equal(spawnOptions.env.PYTHONUTF8, '1', 'Spawn backend with PYTHONUTF8=1');
+  assert.equal(spawnOptions.env.PYTHONIOENCODING, 'utf-8', 'Spawn backend with PYTHONIOENCODING=utf-8');
   vm.runInContext('searchWindow = search', context);
+  const splitPickerPayload = Buffer.from(JSON.stringify({
+    event: 'show_picker',
+    keyword: ':bosanac',
+    prompts: [{ id: 'b1', keyword: ':bosanac', content: 'Ne koristi ćirilicu — čžšđ 🚀' }]
+  }) + '\n', 'utf8');
+  const splitAt = splitPickerPayload.indexOf(Buffer.from('ć', 'utf8')) + 1;
+  child.stdout.emit('data', splitPickerPayload.subarray(0, splitAt));
+  child.stdout.emit('data', splitPickerPayload.subarray(splitAt));
+  assert.equal(pickerEvents.length, 1);
+  assert.equal(pickerEvents[0].prompts[0].content, 'Ne koristi ćirilicu — čžšđ 🚀');
+  search.hide();
   await vm.runInContext('showSearch()', context);
   assert.equal(visible, true);
   assert.equal(commands[0].type, 'capture_paste_target');

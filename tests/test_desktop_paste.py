@@ -1,5 +1,8 @@
 import io
 import json
+import os
+import subprocess
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -93,3 +96,63 @@ class DesktopPasteTests(unittest.TestCase):
         self.assertTrue(target.restore())
         self.assertEqual(target.user32.AttachThreadInput.call_count, 2)
         target.user32.AttachThreadInput.assert_called_with(8, 7, False)
+
+    def test_utf8_bytes_decoded_even_when_stdin_wrapper_is_cp1252(self):
+        sample = 'Prevedi na bosanski: Čč Ćć Žž Šš Đđ — „navodnici“ 🚀 ћирилица'
+        payload = json.dumps({
+            'type': 'paste_content',
+            'content': sample,
+            'id': 'utf8-1',
+            'keyword': ':bosanac',
+            'requestId': 9,
+        }, ensure_ascii=False).encode('utf-8') + b'\n'
+        stdin_wrapper = io.TextIOWrapper(io.BytesIO(payload), encoding='cp1252')
+        stdout_buffer = io.BytesIO()
+        stdout_wrapper = io.TextIOWrapper(stdout_buffer, encoding='cp1252')
+        target = MagicMock()
+        target.restore.return_value = True
+        replacer = MagicMock()
+        replacer.paste_any.return_value = True
+        with patch('sys.stdin', stdin_wrapper), patch('sys.stdout', stdout_wrapper):
+            read_desktop_commands(SimpleNamespace(should_exit=False), replacer, target)
+            stdout_wrapper.flush()
+        replacer.paste_any.assert_called_once_with(sample, 'utf8-1', ':bosanac')
+        event = json.loads(stdout_buffer.getvalue().decode('utf-8'))
+        self.assertEqual(event, {'event': 'paste_result', 'requestId': 9, 'success': True, 'error': None})
+
+    def test_invalid_utf8_line_does_not_abort_command_loop(self):
+        valid = json.dumps({'type': 'capture_paste_target', 'requestId': 10}).encode('utf-8') + b'\n'
+        stdin_wrapper = io.TextIOWrapper(io.BytesIO(b'\xff\xfe\n' + valid), encoding='utf-8')
+        output = io.StringIO()
+        stderr = io.StringIO()
+        target = MagicMock()
+        target.capture.return_value = True
+        with patch('sys.stdin', stdin_wrapper), patch('sys.stdout', output), patch('sys.stderr', stderr):
+            read_desktop_commands(SimpleNamespace(should_exit=False), MagicMock(), target)
+        self.assertIn('Invalid UTF-8', stderr.getvalue())
+        self.assertEqual(json.loads(output.getvalue()),
+                         {'event': 'paste_target_captured', 'requestId': 10, 'success': True})
+
+    def test_subprocess_decodes_utf8_without_pythonutf8_env(self):
+        sample = 'Čč Ćć Žž Šš Đđ 🚀 café —'
+        env = {k: v for k, v in os.environ.items() if k not in ('PYTHONUTF8', 'PYTHONIOENCODING')}
+        script = (
+            'import json; from types import SimpleNamespace; from unittest.mock import MagicMock; '
+            'from backend import read_desktop_commands; '
+            'received = []; '
+            'replacer = MagicMock(); '
+            'replacer.paste_any.side_effect = lambda c, i, k: (received.append(c), True)[1]; '
+            'target = MagicMock(); target.restore.return_value = True; '
+            'read_desktop_commands(SimpleNamespace(should_exit=False), replacer, target); '
+            'print(json.dumps({"received": received}, ensure_ascii=False))'
+        )
+        command = json.dumps({'type': 'paste_content', 'content': sample, 'requestId': 11}, ensure_ascii=False) + '\n'
+        proc = subprocess.run(
+            [sys.executable, '-c', script],
+            input=command.encode('utf-8'),
+            capture_output=True,
+            env=env,
+            check=True,
+        )
+        lines = proc.stdout.decode('utf-8').splitlines()
+        self.assertEqual(json.loads(lines[-1])['received'], [sample])

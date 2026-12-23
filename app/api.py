@@ -226,7 +226,7 @@ async def update_prompt(prompt_id: str, keyword: str = Form(...), content: str =
 async def export_prompts():
     prompt_file = get_prompts_file()
     if os.path.exists(prompt_file):
-        return FileResponse(prompt_file, media_type='application/json', filename=os.path.basename(prompt_file))
+        return FileResponse(prompt_file, media_type='application/json; charset=utf-8', filename=os.path.basename(prompt_file))
     return {"error": "File not found"}
 
 
@@ -234,12 +234,12 @@ async def export_prompts():
 async def import_prompts(file: UploadFile = File(...)):
     try:
         content = await file.read()
-        # Validate JSON first
+        # Validate UTF-8 JSON first (accepting optional UTF-8 BOM)
         try:
-            imported = json.loads(content)
-        except json.JSONDecodeError as e:
+            imported = json.loads(content.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
             logger.error(f"Invalid JSON in import: {e}")
-            return HTMLResponse(content=f"Invalid JSON file: {str(e)}", status_code=400)
+            return HTMLResponse(content=f"Invalid UTF-8 JSON file: {str(e)}", status_code=400)
 
         if not isinstance(imported, (dict, list)):
             return HTMLResponse(content="Invalid JSON file: the root value must be an array or object.", status_code=400)
